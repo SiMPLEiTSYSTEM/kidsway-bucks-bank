@@ -1,0 +1,24 @@
+# Standalone replacement for compose.yaml, using the same service and data volume.
+# Set BANK_IMAGE=ghcr.io/simpleitsystem/kidsway-bucks-bank:latest in .env.
+services:
+  bank:
+    image: ${BANK_IMAGE:?Set BANK_IMAGE to your private GHCR image}
+    restart: unless-stopped
+    ports:
+      - "${BANK_BIND:-127.0.0.1}:${BANK_PORT:-8080}:8080"
+    environment:
+      BANK_PASSWORD: "${BANK_PASSWORD:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-0}"
+    volumes:
+      - bank-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+volumes:
+  bank-data:

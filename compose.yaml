@@ -1,0 +1,22 @@
+services:
+  bank:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${BANK_BIND:-127.0.0.1}:${BANK_PORT:-8080}:8080"
+    environment:
+      BANK_PASSWORD: "${BANK_PASSWORD:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-0}"
+    volumes:
+      - bank-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+volumes:
+  bank-data:
