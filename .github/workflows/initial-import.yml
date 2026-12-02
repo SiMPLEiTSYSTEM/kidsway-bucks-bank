@@ -1,0 +1,43 @@
+name: Import verified source
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  import:
+    if: github.event.repository.private
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Verify and unpack source
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib, zipfile
+          archive = pathlib.Path('kidsway-source.zip')
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == '7b20e2da3876d4199aca04410d5a7925936dc12071a2f9307397d08a7ed7c6e2'
+          with zipfile.ZipFile(archive) as source:
+              for item in source.infolist():
+                  path = pathlib.PurePosixPath(item.filename)
+                  assert not path.is_absolute() and '..' not in path.parts and '.git' not in path.parts
+                  if item.is_dir() or item.filename.startswith('.github/workflows/'):
+                      continue
+                  output = pathlib.Path(*path.parts)
+                  output.parent.mkdir(parents=True, exist_ok=True)
+                  output.write_bytes(source.read(item))
+          PY
+      - name: Commit project files
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git rm kidsway-source.zip
+          git add --all
+          git commit -m 'Import verified KidsWay bank 1.3.0 source'
+          git push origin HEAD:main
+      - name: Start container build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run container.yml --ref main
