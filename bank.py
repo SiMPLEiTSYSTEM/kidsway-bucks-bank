@@ -511,7 +511,7 @@ def validated_backup(raw):
                         (stage/'input.sqlite3').write_bytes(archive.read(item))
                     elif name=='manifest.json' and item.file_size<=10000:
                         manifest=json.loads(archive.read(item))
-                        if manifest.get('format')!='kidsway-bank' or manifest.get('schema_version') not in (1,2):
+                        if not isinstance(manifest,dict) or manifest.get('format')!='kidsway-bank' or manifest.get('schema_version') not in (1,2):
                             raise Problem('This backup uses an unsupported format. Restore it with a compatible bank version.')
                     elif name=='RESTORE.txt' and item.file_size<=10000:
                         pass
@@ -533,6 +533,8 @@ def validated_backup(raw):
                 tables={r[1] for r in objects if r[0]=='table'}
                 if not set(expected)-set(STUDENT_TABLES)<=tables or not tables<=set(expected) or any(r[0] not in ('table','index') or 'VIRTUAL TABLE' in (r[2] or '').upper() for r in objects):
                     raise Problem('This file is not a compatible bank database.')
+                if manifest.get('schema_version')==2 and tables!=set(expected):
+                    raise Problem('This backup is missing its student history tables.')
                 if source.execute('PRAGMA integrity_check').fetchone()[0]!='ok':
                     raise Problem('The backup database is damaged.')
                 source_columns={}
@@ -543,7 +545,7 @@ def validated_backup(raw):
                     valid=[(r[1],r[2]) for r in columns]
                     provided=[(r[1],r[2]) for r in actual]
                     # v1.3 backups have the original six kid columns, with no student fields.
-                    if provided!=valid and not (table=='kids' and provided==valid[:6]):
+                    if provided!=valid and not (table=='kids' and provided==valid[:6] and manifest.get('schema_version')!=2):
                         raise Problem('This backup has an incompatible database structure.')
                 target.execute('PRAGMA foreign_keys=ON')
                 for row in definitions:
@@ -567,6 +569,8 @@ def validated_backup(raw):
                     student_fields({'birth_date':birthday,'grade':grade,'status':status,'inactive_reason':reason})
                     if status=='graduated' and (grade!='6' or not stamp or balance is None):raise Problem('The backup has an incomplete graduation record.')
                 for cycle, in target.execute('SELECT cycle FROM promotion_runs'):school_cycle(cycle)
+                if target.execute("SELECT 1 FROM kids k WHERE graduated_at!='' AND NOT EXISTS(SELECT 1 FROM graduations g WHERE g.kid_id=k.id AND g.graduated_at=k.graduated_at AND g.balance=k.graduation_balance)").fetchone():
+                    raise Problem('The backup is missing a recorded graduation milestone.')
                 balances={r[0]:0 for r in target.execute('SELECT id FROM kids')}
                 for kid,delta,after in target.execute('SELECT kid_id,delta,balance_after FROM ledger ORDER BY rowid'):
                     balances[kid]+=delta

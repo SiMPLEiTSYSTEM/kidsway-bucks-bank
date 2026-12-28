@@ -145,6 +145,19 @@ class StudentTests(unittest.TestCase):
             with b.connect() as db:self.assertEqual(b.account(db,k['id'])['balance'],30)
         finally:b.DB=original
 
+    def test_new_backup_missing_student_history_is_rejected_instead_of_treated_as_legacy(self):
+        k=self.child(grade='5');self.promote(b.preview_promotion('2027-2028'))
+        raw=b.backup_bytes();path=b.DATA/'damaged-history.sqlite3'
+        with zipfile.ZipFile(io.BytesIO(raw)) as original:
+            for damage in ('DROP TABLE graduations','DELETE FROM graduations'):
+                path.write_bytes(original.read('bank.sqlite3'))
+                with sqlite3.connect(path,factory=b.ClosingConnection) as db:db.execute(damage)
+                out=io.BytesIO()
+                with zipfile.ZipFile(out,'w') as changed:
+                    for name in original.namelist():changed.writestr(name,path.read_bytes() if name=='bank.sqlite3' else original.read(name))
+                with self.assertRaisesRegex(b.Problem,'missing'):b.preview_restore(out.getvalue())
+        with b.connect() as db:self.assertEqual(b.account(db,k['id'])['graduation_balance'],30)
+
     def test_http_student_views_and_promotion_end_to_end(self):
         k=self.child(grade='5',birth_date=b.ministry_today().replace(year=b.ministry_today().year-10,day=min(b.ministry_today().day,28)).isoformat())
         server=b.ThreadingHTTPServer(('127.0.0.1',0),b.Handler)
