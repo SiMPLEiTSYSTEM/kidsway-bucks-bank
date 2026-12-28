@@ -1,8 +1,7 @@
-# Standalone replacement for compose.yaml, using the same service and data volume.
-# Set BANK_IMAGE=ghcr.io/simpleitsystem/kidsway-bucks-bank:latest in .env.
+# Compatibility file for existing deployments. New deployments can use compose.yaml.
 services:
   bank:
-    image: ${BANK_IMAGE:?Set BANK_IMAGE to your private GHCR image}
+    image: ghcr.io/simpleitsystem/kidsway-bucks-bank:latest
     restart: unless-stopped
     ports:
       - "${BANK_BIND:-127.0.0.1}:${BANK_PORT:-8080}:8080"

@@ -12,16 +12,16 @@ Backups are manual downloads from **Manage bank → Export & restore**. There is
 
 ## Start with Docker Compose
 
-1. Extract the whole project folder onto your Docker host.
+1. Copy `compose.yaml` onto your Docker host (or clone this repository).
 2. Optionally copy `.env.example` to `.env` and adjust it. The defaults use port 8080 on the host's loopback address and no password.
-3. Run `docker compose up -d --build` from this folder.
+3. Run `docker compose up -d` from this folder. Compose pulls the public image `ghcr.io/simpleitsystem/kidsway-bucks-bank:latest`; no registry login or `BANK_IMAGE` variable is needed.
 4. Open `http://localhost:8080`. Enter your volunteer name in the sidebar before making changes.
 
 For multiple devices on your trusted church network, set `BANK_BIND=0.0.0.0` and set a strong `BANK_PASSWORD` in `.env`, then recreate with `docker compose up -d`. Other devices open `http://YOUR-SERVER-IP:8080`. Restrict the host firewall to your volunteer network. Keep it off public port forwards. Use HTTPS through your existing reverse proxy for shared-password access; set `COOKIE_SECURE=1` when doing so. No reverse-proxy configuration is bundled because the hostname and proxy are deployment-specific.
 
 Password enabled means a shared volunteer password, not separate admin accounts or permissions. All authenticated volunteers can manage accounts, branding, reports and backups. Volunteer names are labels entered by the operator, not verified identities. With the password disabled, anyone able to reach the app can view children's names and change records. Restrict access and backup sharing to the ministry team.
 
-To disable the password, clear `BANK_PASSWORD` and recreate the container. To avoid storing it in an environment variable, put it in `secrets/bank_password.txt` and run `docker compose -f compose.yaml -f compose.secret.yaml up -d --build`. Do not commit that file. [Docker Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/).
+To disable the password, clear `BANK_PASSWORD` and recreate the container. To avoid storing it in an environment variable, put it in `secrets/bank_password.txt` and run `docker compose -f compose.yaml -f compose.secret.yaml up -d`. Do not commit that file. [Docker Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/).
 
 Data persists in the Compose named volume `bank-data`. Rebuilding or restarting retains accounts and card numbers. **Do not run `docker compose down -v` unless you intend to erase the volume.** One application container must own one data volume; do not scale replicas against the SQLite file.
 
@@ -60,7 +60,14 @@ Printed cards now say **KIDSWAY CARD**. The card size and barcode numbers are un
 
 ## Updating an existing installation
 
-Download a restore backup first. Replace the application source files with the updated package, keeping your existing `.env`, secrets, deployment overrides and data volume. Rebuild in the same Compose project directory with `docker compose up -d --build` (include your usual `-f` overrides). Keep the same Compose project name so it uses the existing volume. Do not delete the volume or reinitialize cards; the app adds the birthday, grade and status fields automatically at startup. Existing accounts stay active with birthday and grade blank; no values are guessed from group notes. Reload the browser after the rebuild so it gets the new scripts.
+Download a restore backup first. Keep your existing `.env`, secrets, deployment overrides and data volume. Use the updated `compose.yaml` in the same Compose project directory/name, then run:
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+Include your usual secrets/deployment overrides in both commands if applicable. The existing `compose.ghcr.yaml` remains a compatibility file with the same image; new deployments only need `compose.yaml`. `BANK_IMAGE` is no longer used. Do not delete the volume or reinitialize cards. The app adds student fields automatically at startup; existing accounts stay active with birthday and grade blank. Reload the browser after the update.
 
 ## Birthdays, grades and inactive accounts
 
@@ -110,20 +117,25 @@ Run `python -m unittest discover -s tests -v` for the isolated backend suite. It
 
 Run `node --test tests/test_camera.cjs` for camera lifecycle tests and a real decoder check against the app's generated barcodes. Node is used only for development checks; the running Docker app does not require Node. The camera decoder and its licenses are bundled under `static/vendor/`.
 
-## Private GitHub repository and GHCR
+## Public image and repository
 
-The project includes `.github/workflows/container.yml`. Once this source is pushed to a **private** GitHub repository, the workflow runs the Python and camera tests, builds a disposable container, and verifies that the actual container serves the packaged scanner JavaScript with the expected checksum. Only then does it publish to `ghcr.io/simpleitsystem/kidsway-bucks-bank` for `linux/amd64` and `linux/arm64`. The private repository is [SiMPLEiTSYSTEM/kidsway-bucks-bank](https://github.com/SiMPLEiTSYSTEM/kidsway-bucks-bank). Check its Actions run and package page for publication status.
+Source: [SiMPLEiTSYSTEM/kidsway-bucks-bank](https://github.com/SiMPLEiTSYSTEM/kidsway-bucks-bank).
 
-Pushes to `main` publish `:latest` and `:sha-COMMIT`. Version tags such as `v1.4.0` publish the matching version tag plus a commit tag. Pull requests run checks without publishing. The workflow also supports manual runs. Publishing is gated to private repositories and uses GitHub's temporary `GITHUB_TOKEN` with `packages: write`; no registry password is committed. Action dependencies are pinned to verified commit SHAs. New GHCR packages are private by default; keep the package private in GitHub Packages. [GitHub's container publishing guide](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images).
+The default Compose file uses the image directly:
 
-After the first successful publish:
+```yaml
+services:
+  bank:
+    image: ghcr.io/simpleitsystem/kidsway-bucks-bank:latest
+```
 
-1. Sign Docker into `ghcr.io` using your GitHub username and a token permitted to read that private package (`read:packages` for a classic PAT). Use `docker login ghcr.io -u YOUR-USERNAME` interactively, or your secret manager with `--password-stdin`; do not paste tokens into command arguments or commit them. Organization SSO may require authorization for the token. [GitHub Container Registry authentication](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
-2. Set `BANK_IMAGE=ghcr.io/simpleitsystem/kidsway-bucks-bank:latest` in `.env` using the lowercase image name from the workflow. The source repo being private and the container package being private are separate settings; keep both private.
-3. In the **same Compose project directory/name** as your existing deployment, run `docker compose -f compose.ghcr.yaml pull` followed by `docker compose -f compose.ghcr.yaml up -d`. Add your existing secrets override to both commands when applicable. `compose.ghcr.yaml` replaces the base Compose file; it is not an override of `compose.yaml`.
-4. Keep the existing `bank-data` volume. The student fields are added automatically; accounts and cards are retained. Check `/health`, sign in through HTTPS, and test a card before the next service.
+The GHCR package must be public for anonymous pulls. Once public, Docker needs no GitHub login, access token or image-name environment variable. Repository and package visibility are separate GitHub settings.
 
-The image contains application source and supplied branding, not the live database, children, passwords or backups. `.gitignore` and `.dockerignore` exclude runtime records and secrets. The repository does not grant a public license for the ministry branding; third-party scanner license notices are included separately.
+The workflow runs backend/camera tests, builds and starts a disposable container, and verifies its packaged assets before publishing AMD64 and ARM64 images. Pushes to `main` publish `:latest` and `:sha-COMMIT`; version tags publish the matching tag. Pull requests run checks without publishing. Publication supports public and private repositories and uses GitHub's temporary workflow token; no registry password is committed.
+
+To build your own image from a source checkout, run `docker build -t kidsway-bank:local .` and use `image: kidsway-bank:local` in your local Compose file. The normal deployment pulls the published image instead.
+
+The image contains application source and supplied branding. Live records, passwords, backups and `.env` files stay on the deployment host and are excluded from the repository/image. Public source does not change the bank's shared password or access settings. The repository does not grant a public license for ministry branding; third-party scanner license notices are included separately.
 
 ## What is intentionally out of scope
 

@@ -1,5 +1,12 @@
 # Changes
 
+## Deployment update
+
+- Use the published GHCR image directly in compose.yaml, without BANK_IMAGE or a separate registry Compose file.
+- Keep compose.ghcr.yaml as a compatibility file with the same literal image reference.
+- Allow the container workflow to publish after the source repository becomes public.
+- Update deployment documentation for ordinary anonymous image pulls from a public GHCR package.
+
 ## 1.4.0
 
 - Add optional birthday, calculated age and a 14-day birthday list for active students.

@@ -1,6 +1,6 @@
 services:
   bank:
-    build: .
+    image: ghcr.io/simpleitsystem/kidsway-bucks-bank:latest
     restart: unless-stopped
     ports:
       - "${BANK_BIND:-127.0.0.1}:${BANK_PORT:-8080}:8080"
