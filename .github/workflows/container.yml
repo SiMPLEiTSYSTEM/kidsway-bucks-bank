@@ -82,3 +82,12 @@ jobs:
             org.opencontainers.image.title=KidsWay Bucks Bank
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ github.ref_name }}
+      - name: Verify anonymous image pull
+        if: github.event.repository.private == false
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}:${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
+        shell: bash
+        run: |
+          anonymous_config="$(mktemp -d)"
+          trap 'rm -rf "$anonymous_config"' EXIT
+          docker --config "$anonymous_config" pull "$IMAGE"

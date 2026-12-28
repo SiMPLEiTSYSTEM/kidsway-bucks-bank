@@ -131,7 +131,7 @@ services:
 
 The GHCR package must be public for anonymous pulls. Once public, Docker needs no GitHub login, access token or image-name environment variable. Repository and package visibility are separate GitHub settings.
 
-The workflow runs backend/camera tests, builds and starts a disposable container, and verifies its packaged assets before publishing AMD64 and ARM64 images. Pushes to `main` publish `:latest` and `:sha-COMMIT`; version tags publish the matching tag. Pull requests run checks without publishing. Publication supports public and private repositories and uses GitHub's temporary workflow token; no registry password is committed.
+The workflow runs backend/camera tests, builds and starts a disposable container, and verifies its packaged assets before publishing AMD64 and ARM64 images. On this public repository, it then pulls the published image with an empty Docker configuration to verify anonymous access. Pushes to `main` publish `:latest` and `:sha-COMMIT`; version tags publish the matching tag. Pull requests run checks without publishing. Publication supports public and private repositories and uses GitHub's temporary workflow token; no registry password is committed.
 
 To build your own image from a source checkout, run `docker build -t kidsway-bank:local .` and use `image: kidsway-bank:local` in your local Compose file. The normal deployment pulls the published image instead.
 
