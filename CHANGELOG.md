@@ -2,6 +2,9 @@
 
 ## Deployment update
 
+- Simplify the default Compose file to literal port/settings and a local ./bank-data bind folder.
+- Document UID 10001 folder ownership, HTTPS cookie settings and GHCR pull troubleshooting.
+
 - Use the published GHCR image directly in compose.yaml, without BANK_IMAGE or a separate registry Compose file.
 - Keep compose.ghcr.yaml as a compatibility file with the same literal image reference.
 - Allow the container workflow to publish after the source repository becomes public.

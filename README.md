@@ -13,17 +13,18 @@ Backups are manual downloads from **Manage bank → Export & restore**. There is
 ## Start with Docker Compose
 
 1. Copy `compose.yaml` onto your Docker host (or clone this repository).
-2. Optionally copy `.env.example` to `.env` and adjust it. The defaults use port 8080 on the host's loopback address and no password.
-3. Run `docker compose up -d` from this folder. Compose pulls the public image `ghcr.io/simpleitsystem/kidsway-bucks-bank:latest`; no registry login or `BANK_IMAGE` variable is needed.
-4. Open `http://localhost:8080`. Enter your volunteer name in the sidebar before making changes.
+2. Edit the values directly in `compose.yaml`: replace `BANK_PASSWORD: "CHANGE-ME"` with your password, set your ministry timezone, and set `COOKIE_SECURE: "1"` for HTTPS (or `"0"` when testing directly over HTTP). Do not commit your edited password. The default file publishes port `8080:8080`.
+3. Prepare the local data folder on your Linux Docker host: `mkdir -p ./bank-data` then `chown 10001:10001 ./bank-data`. The image runs as this non-root user and must be able to write into the folder.
+4. Run `docker compose up -d` from this folder. Compose pulls the public image `ghcr.io/simpleitsystem/kidsway-bucks-bank:latest`; no registry login or `BANK_IMAGE` variable is needed.
+5. Open `http://localhost:8080`. Enter your volunteer name in the sidebar before making changes.
 
-For multiple devices on your trusted church network, set `BANK_BIND=0.0.0.0` and set a strong `BANK_PASSWORD` in `.env`, then recreate with `docker compose up -d`. Other devices open `http://YOUR-SERVER-IP:8080`. Restrict the host firewall to your volunteer network. Keep it off public port forwards. Use HTTPS through your existing reverse proxy for shared-password access; set `COOKIE_SECURE=1` when doing so. No reverse-proxy configuration is bundled because the hostname and proxy are deployment-specific.
+Other devices on your church network can open `http://YOUR-SERVER-IP:8080`. For your Cloudflare Tunnel hostname, keep the shared password set and use `COOKIE_SECURE: "1"` because visitors use HTTPS. The local tunnel-to-container connection can remain HTTP. Restrict direct port access to the intended network.
 
 Password enabled means a shared volunteer password, not separate admin accounts or permissions. All authenticated volunteers can manage accounts, branding, reports and backups. Volunteer names are labels entered by the operator, not verified identities. With the password disabled, anyone able to reach the app can view children's names and change records. Restrict access and backup sharing to the ministry team.
 
-To disable the password, clear `BANK_PASSWORD` and recreate the container. To avoid storing it in an environment variable, put it in `secrets/bank_password.txt` and run `docker compose -f compose.yaml -f compose.secret.yaml up -d`. Do not commit that file. [Docker Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/).
+To disable the password, set `BANK_PASSWORD: ""` in your local Compose file and recreate the container. To avoid storing it in an environment variable, put it in `secrets/bank_password.txt` and run `docker compose -f compose.yaml -f compose.secret.yaml up -d`. Do not commit that file. [Docker Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/).
 
-Data persists in the Compose named volume `bank-data`. Rebuilding or restarting retains accounts and card numbers. **Do not run `docker compose down -v` unless you intend to erase the volume.** One application container must own one data volume; do not scale replicas against the SQLite file.
+Data persists in `./bank-data` beside your Compose file. Rebuilding or restarting retains accounts and card numbers. Keep the same folder when updating. The older `compose.ghcr.yaml` remains available for existing deployments using the named volume; changing to this bind mount does not copy that older volume’s data. Use Export & restore to move records if needed. **Do not run `docker compose down -v` unless you intend to erase the volume.** One application container must own one data volume; do not scale replicas against the SQLite file.
 
 ## Normal Sunday workflow
 
@@ -60,20 +61,20 @@ Printed cards now say **KIDSWAY CARD**. The card size and barcode numbers are un
 
 ## Updating an existing installation
 
-Download a restore backup first. Keep your existing `.env`, secrets, deployment overrides and data volume. Use the updated `compose.yaml` in the same Compose project directory/name, then run:
+Download a restore backup first. Keep your existing `.env`, secrets, deployment overrides and data volume. Keep your current volume mapping when updating. If using the new `./bank-data` bind mount, prepare that folder’s ownership as described above. The older named volume and the bind folder are separate stores. Then run:
 
 ```sh
 docker compose pull
 docker compose up -d
 ```
 
-Include your usual secrets/deployment overrides in both commands if applicable. The existing `compose.ghcr.yaml` remains a compatibility file with the same image; new deployments only need `compose.yaml`. `BANK_IMAGE` is no longer used. Do not delete the volume or reinitialize cards. The app adds student fields automatically at startup; existing accounts stay active with birthday and grade blank. Reload the browser after the update.
+Include your usual secrets/deployment overrides in both commands if applicable. The existing `compose.ghcr.yaml` remains a compatibility file using the older named-volume mapping; new deployments only need `compose.yaml`. `BANK_IMAGE` is no longer used. Do not delete the volume or reinitialize cards. The app adds student fields automatically at startup; existing accounts stay active with birthday and grade blank. Reload the browser after the update.
 
 ## Birthdays, grades and inactive accounts
 
 Use **Edit student details** in an account to set an optional full birthday, school grade, or account status. Registration also includes birthday and grade fields. Ages appear on accounts and in the account list. Birthdays are kept off printed cards. Only collect birthdays if your ministry needs them; backups and Excel reports include them and should stay with authorized volunteers.
 
-**Grades & birthdays** lists active students whose birthdays are today or in the next 14 days. Birthday Bucks are added manually at the Bank desk. Reminders use `BANK_TIMEZONE` (default `America/New_York`); set it to your ministry’s IANA timezone in `.env` and recreate the container if needed. February 29 birthdays are observed on February 28 in non-leap years.
+**Grades & birthdays** lists active students whose birthdays are today or in the next 14 days. Birthday Bucks are added manually at the Bank desk. Reminders use `BANK_TIMEZONE` (default `America/New_York`); set it to your ministry’s IANA timezone in `compose.yaml` and recreate the container if needed. February 29 birthdays are observed on February 28 in non-leap years.
 
 Grades are separate from the free-form group note: Preschool, Pre-K, Kindergarten and grades 1–5. Choose **Inactive** with a reason when a child leaves or moves away. Their card, balance and history remain; normal earning/spending is blocked until reactivation. Transaction corrections remain available. Accounts defaults to active students, with filters for all accounts, inactive students, graduates, and grade. Scanning an inactive card opens its saved account and explains its status.
 
@@ -105,7 +106,7 @@ The app validates the archive paths, expanded size, SQLite integrity, supported 
 
 Sign-in sessions are cleared after a restore. Every station must reload, and sign in again if a password is enabled. Old browser tabs cannot submit transactions until they reload. The shared password comes from Docker configuration and is not changed or restored from a backup.
 
-**Move servers:** Download a backup from the old server, start the app on the new server, and restore the ZIP through Manage bank. Verify a known child, balance and card before switching your hostname/tunnel to the new server. The Docker Compose port and named-volume configuration is unchanged.
+**Move servers:** Download a backup from the old server, start the app on the new server, and restore the ZIP through Manage bank. Verify a known child, balance and card before switching your hostname/tunnel to the new server. Use your chosen port and volume mapping on the new host.
 
 **Upgrading from the old export feature:** Remove `-f compose.exports.yaml` from deployment commands and stop any external Drive/rclone synchronization you configured yourself. That Compose override and the `EXPORT_DIR`/`BANK_EXPORT_PATH` settings are no longer used. Existing export files are left intact. The app does not modify your external Drive account or scheduled host jobs.
 
@@ -128,6 +129,8 @@ services:
   bank:
     image: ghcr.io/simpleitsystem/kidsway-bucks-bank:latest
 ```
+
+If a public-image pull returns `denied`, try `docker logout ghcr.io` to remove a saved registry login, then run `docker pull ghcr.io/simpleitsystem/kidsway-bucks-bank:latest`. To test without changing existing saved logins on Linux, use `docker --config "$(mktemp -d)" pull ghcr.io/simpleitsystem/kidsway-bucks-bank:latest`. That uses an empty client configuration for this one pull. If it also fails, capture its error rather than assuming saved credentials caused it.
 
 The GHCR package must be public for anonymous pulls. Once public, Docker needs no GitHub login, access token or image-name environment variable. Repository and package visibility are separate GitHub settings.
 
