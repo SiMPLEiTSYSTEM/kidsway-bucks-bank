@@ -1,5 +1,13 @@
 # Changes
 
+## 1.4.1
+
+- Align navigation icons and wrapped labels consistently to the left.
+- Display every word in button labels capitalized, including Bank Desk, Grades & Birthdays and Manage Bank.
+- Remove bundled logo and welcome artwork; render text-only defaults and empty branding previews.
+- Clear old bundled-image references during upgrade and legacy backup restore while preserving private uploads.
+- Exclude local artwork from future source commits and container builds.
+
 ## Deployment update
 
 - Simplify the default Compose file to literal port/settings and a local ./bank-data bind folder.

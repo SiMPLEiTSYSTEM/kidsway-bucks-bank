@@ -20,6 +20,9 @@ b = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(b)
 
 
+TEST_IMAGE=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF1sAAAAASUVORK5CYII=')
+
+
 class BankTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -52,6 +55,32 @@ class BankTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM kids').fetchone()[0],0)
         r=self.post('cards/generate',{'count':100})
         self.assertEqual(len(r['codes']),100)
+
+    def test_branding_is_blank_by_default_and_legacy_defaults_are_retired(self):
+        with b.connect() as db:
+            settings=dict(db.execute('SELECT key,value FROM settings'))
+        self.assertEqual((settings['logo'],settings['splash']),('',''))
+        self.assertFalse((b.ROOT/'static/assets/logo.png').exists())
+        self.assertFalse((b.ROOT/'static/assets/splash.jpg').exists())
+        with b.write() as db:
+            db.execute("UPDATE settings SET value='/assets/logo.png' WHERE key='logo'")
+            db.execute("UPDATE settings SET value='/assets/splash.jpg' WHERE key='splash'")
+        legacy=b.backup_bytes()
+        b.init()
+        with b.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM settings WHERE key IN ('logo','splash') AND value='' ").fetchone()[0],2)
+        with b.validated_backup(legacy) as (path,_,__):
+            with sqlite3.connect(path,factory=b.ClosingConnection) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM settings WHERE key IN ('logo','splash') AND value='' ").fetchone()[0],2)
+
+    def test_private_branding_upload_survives_restart_and_backup(self):
+        self.post('settings',{'title':'KidsWay Bucks Bank','welcome':'Big moments. Little rewards.','logo_data':'data:image/png;base64,'+base64.b64encode(TEST_IMAGE).decode()})
+        b.init()
+        with b.connect() as db:
+            logo=db.execute("SELECT value FROM settings WHERE key='logo'").fetchone()[0]
+        self.assertTrue(logo.startswith('/branding/'))
+        self.assertEqual((b.DATA/logo.lstrip('/')).read_bytes(),TEST_IMAGE)
+        self.assertEqual(b.preview_restore(b.backup_bytes())['summary']['accounts'],0)
 
     def test_packaged_scanner_assets_are_present_and_startup_rejects_incomplete_install(self):
         b.validate_assets()
@@ -135,7 +164,7 @@ class BankTests(unittest.TestCase):
             self.assertNotIn('<f>',sheet)
             self.assertIn('&lt;child&gt;',sheet)
         with b.write() as db: db.execute('INSERT INTO sessions VALUES(?,?)',('test-session',9999999999))
-        image=(b.ROOT/'static'/'assets'/'logo.png').read_bytes()
+        image=TEST_IMAGE
         (b.DATA/'branding'/'test.png').write_bytes(image)
         with b.write() as db:db.execute("UPDATE settings SET value='/branding/test.png' WHERE key='logo'")
         backup=b.backup_bytes()
@@ -151,7 +180,7 @@ class BankTests(unittest.TestCase):
 
     def test_restore_roundtrip_preserves_cards_history_branding_and_recovery(self):
         k=self.enroll(20)
-        image=(b.ROOT/'static/assets/logo.png').read_bytes()
+        image=TEST_IMAGE
         (b.DATA/'branding'/'logo.png').write_bytes(image)
         with b.write() as db:db.execute("UPDATE settings SET value='/branding/logo.png' WHERE key='logo'")
         raw=b.backup_bytes()

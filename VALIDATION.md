@@ -1,5 +1,12 @@
 # Delivery validation
 
+## Release 1.4.1
+
+- 28 backend tests cover bank operations plus blank branding defaults, legacy image-reference removal, older backup compatibility and preservation of private uploaded branding.
+- JavaScript syntax and all 10 existing camera tests are checked for this release.
+- Original image files are absent from the current source tree, distribution ZIP and new build context. Historical commits / old image versions are outside this current-release cleanup.
+- Navigation uses a fixed icon column and left-aligned label column, with capitalized button text.
+
 ## Release 1.4.0
 
 - 26 isolated Python tests pass, including birthday / age edge cases, inactive transaction blocking and reactivation, manual graduation, preserved graduation balances after corrections, promotion skipping and graduation, idempotent retry, stale / expired / modified previews, once-per-school-year protection, rollback on write failure, pre-promotion recovery, new backups and actual v1.3 database upgrade / restore. Damaged new-format backups missing student history are rejected instead of treated as legacy backups.

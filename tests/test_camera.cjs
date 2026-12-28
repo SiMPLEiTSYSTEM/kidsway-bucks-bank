@@ -73,7 +73,7 @@ test('HTTP and unsupported browsers have a manual-entry fallback',async()=>{
 test('failed initial decoder download is retried from the local versioned asset',async()=>{
   const s=setup();const decoder=s.context.ZXingBrowser;delete s.context.ZXingBrowser;let request;
   s.context.document={createElement:()=>({setAttribute(){},remove(){}}),head:{appendChild:script=>{request=script;}}};
-  const pending=s.scanner.start();assert.match(request.src,/^\/scanner-decoder.js\?v=1.4.0&retry=/);
+  const pending=s.scanner.start();assert.match(request.src,/^\/scanner-decoder.js\?v=1.4.1&retry=/);
   s.context.ZXingBrowser=decoder;request.onload();await pending;
   assert.equal(s.readers.length,1);assert.equal(s.errors.length,0);s.scanner.stop();
 });

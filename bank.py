@@ -32,7 +32,7 @@ if os.environ.get('BANK_PASSWORD_FILE'):
     PASSWORD = Path(os.environ['BANK_PASSWORD_FILE']).read_text().strip()
 LOCK = threading.RLock()
 FAILURES = {}
-APP_VERSION = '1.4.0'
+APP_VERSION = '1.4.1'
 BANK_TIMEZONE = os.environ.get('BANK_TIMEZONE','America/New_York')
 GRADES = ['preschool','pre-k','K','1','2','3','4','5','6']
 KID_ADDITIONS = {
@@ -235,8 +235,10 @@ def init():
         if not db.execute("SELECT 1 FROM settings WHERE key='initialized'").fetchone():
             add_cards(db, 500)
             db.execute("INSERT INTO settings VALUES('initialized','yes')")
-        for k, v in {'title':'KidsWay Bucks Bank','welcome':'Big moments. Little rewards.','logo':'/assets/logo.png','splash':'/assets/splash.jpg'}.items():
+        for k, v in {'title':'KidsWay Bucks Bank','welcome':'Big moments. Little rewards.','logo':'','splash':''}.items():
             db.execute('INSERT OR IGNORE INTO settings VALUES(?,?)', (k, v))
+        # Remove retired bundled branding; privately uploaded images stay on the host.
+        db.execute("UPDATE settings SET value='' WHERE key IN ('logo','splash') AND value IN ('/assets/logo.png','/assets/splash.jpg')")
         # Restarting the app invalidates sign-ins, including after changing a password.
         db.execute('DELETE FROM sessions')
 
@@ -586,7 +588,9 @@ def validated_backup(raw):
                     raise Problem('The backup is missing its bank settings.')
                 for kind in ('logo','splash'):
                     url=settings.get(kind,'')
-                    if url not in ('/assets/logo.png','/assets/splash.jpg') and (not url.startswith('/branding/') or url[10:] not in images):
+                    if url in ('/assets/logo.png','/assets/splash.jpg'):
+                        target.execute("UPDATE settings SET value='' WHERE key=?",(kind,))
+                    elif url and (not url.startswith('/branding/') or url[10:] not in images):
                         raise Problem('The backup is missing its custom branding.')
                 summary={'accounts':target.execute('SELECT count(*) FROM kids').fetchone()[0], 'bucks':target.execute('SELECT coalesce(sum(balance),0) FROM kids').fetchone()[0], 'cards':target.execute('SELECT count(*) FROM cards').fetchone()[0], 'transactions':target.execute('SELECT count(*) FROM ledger').fetchone()[0], 'created':manifest.get('created'), 'app_version':manifest.get('app_version','Earlier version')}
             yield stage/'validated.sqlite3',images,summary
@@ -731,11 +735,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send((ROOT/'static'/public[path]).read_bytes(),content_type=ct)
         if not self.authorized():
             raise Problem('Please sign in.',401)
-        if path.startswith('/assets/') or path.startswith('/branding/'):
+        if path.startswith('/branding/'):
             filename = path.rsplit('/',1)[-1]
             if not re.fullmatch(r'[a-zA-Z0-9_-]+\.(png|jpg|webp)',filename):
                 raise Problem('Not found.',404)
-            folder = ROOT/'static'/'assets' if path.startswith('/assets/') else DATA/'branding'
+            folder = DATA/'branding'
             file = folder/filename
             if not file.is_file():
                 raise Problem('Not found.',404)

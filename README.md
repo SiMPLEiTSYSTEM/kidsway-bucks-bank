@@ -1,6 +1,6 @@
 # KidsWay Bucks Bank
 
-Current release: **1.4.0**. See `CHANGELOG.md` for changes.
+Current release: **1.4.1**. See `CHANGELOG.md` for changes.
 
 A self-hosted rewards bank for volunteers. Scan a laminated KidsWay Card, add or spend whole-number Bucks, and finish for the next child. Runs with Python's standard library; no package install, external font, CDN, or internet connection is required for banking.
 
@@ -35,7 +35,7 @@ Data persists in `./bank-data` beside your Compose file. Rebuilding or restartin
 5. **Forgotten/lost card:** search by name and confirm the group/note. You can transact from their account without a physical card. Choose **Replace a lost card**, then scan an available preprinted card. The old card becomes disabled; the account, balance and history remain. Never delete a child or copy balances to a second account to replace a card.
 6. **Mistake:** use **Reverse** on the original transaction and supply a correction reason. The original remains visible. A reversal cannot make a balance negative, and an entry can be reversed only once. Enter a new correct transaction if needed.
 7. **More cards:** generate a batch of 1–1,000 cards through the app, select that batch, and print. No database edits are needed.
-8. **Branding:** Manage bank accepts a replacement logo, welcome artwork and headline. Original supplied image bytes are bundled unchanged. The logo displays without recoloring or cropping. Decorative colors and shapes are CSS, so there are no external design assets to manage.
+8. **Branding:** Manage bank accepts a replacement logo, welcome artwork and headline. No default logo or artwork is bundled. New installs show words only; upload your branding privately through Manage Bank when wanted. Uploaded logos display without recoloring or cropping. Decorative colors and shapes are CSS, so there are no external design assets to manage.
 
 Cards identify accounts; they are not secret credentials. Do not encode names or balances in the barcode. Use only the minimum child information needed to distinguish accounts. Inactive churchwide directory entries do not need importing: enroll children as they participate.
 
@@ -53,7 +53,7 @@ For your existing reverse proxy, forward the HTTPS hostname to the bank's HTTP p
 
 **Cloudflare Tunnel:** HTTPS from the phone to Cloudflare and HTTP from the tunnel to the local container is a supported arrangement. The browser sees the public HTTPS address. Preserve the original Host header and allow the app's own JavaScript assets through the same hostname. The script tags opt out of Rocket Loader so Cloudflare does not reorder the scanner dependency. Asset URLs carry a release version, and a failed initial decoder download is retried when you choose the camera. No Cloudflare account setting changes are required by this code.
 
-If the scanner says **“The barcode scanner could not load”**, check `https://YOUR-HOST/scanner-decoder.js?v=1.4.0`: it must return JavaScript, not a JSON error, HTML login/challenge page or 404. The public `/health` endpoint should report `version: "1.4.0"` and `scanner_ready: true`. Deploy the entire project and rebuild; copying only `app.js` or `camera.js` is insufficient. Startup now refuses an incomplete or mismatched scanner package. If you have custom Cloudflare cache rules overriding the app's `Cache-Control: no-store`, clear the cached app assets after rebuilding. This does not require disabling HTTPS or broadening the Content Security Policy.
+If the scanner says **“The barcode scanner could not load”**, check `https://YOUR-HOST/scanner-decoder.js?v=1.4.1`: it must return JavaScript, not a JSON error, HTML login/challenge page or 404. The public `/health` endpoint should report `version: "1.4.1"` and `scanner_ready: true`. Deploy the entire project and rebuild; copying only `app.js` or `camera.js` is insufficient. Startup now refuses an incomplete or mismatched scanner package. If you have custom Cloudflare cache rules overriding the app's `Cache-Control: no-store`, clear the cached app assets after rebuilding. This does not require disabling HTTPS or broadening the Content Security Policy.
 
 Try the normal browser directly (Safari on iOS/iPadOS or Chrome on Android). If permission was denied, allow the bank's camera permission in browser/site settings and choose **Try camera again**. Use good light, avoid laminate glare, and try a different rear lens if the barcode will not focus. Actual mobile hardware scanning still needs a test on your devices.
 
@@ -138,8 +138,14 @@ The workflow runs backend/camera tests, builds and starts a disposable container
 
 To build your own image from a source checkout, run `docker build -t kidsway-bank:local .` and use `image: kidsway-bank:local` in your local Compose file. The normal deployment pulls the published image instead.
 
-The image contains application source and supplied branding. Live records, passwords, backups and `.env` files stay on the deployment host and are excluded from the repository/image. Public source does not change the bank's shared password or access settings. The repository does not grant a public license for ministry branding; third-party scanner license notices are included separately.
+The image contains application source and no bundled ministry logo or artwork. Live records, passwords, backups and `.env` files stay on the deployment host and are excluded from the repository/image. Public source does not change the bank's shared password or access settings. The repository does not grant a public license for ministry branding; third-party scanner license notices are included separately.
 
 ## What is intentionally out of scope
 
 No bidirectional Excel/Sheets input, directory import, email, child login, individual volunteer roles, offline writes from disconnected devices, inventory/prize catalog, or cloud synchronization. All stations need a connection to the one bank server; an internet outage is fine if that local connection works. The app rejects stale balance/card edits from another station and protects retried identical transactions with idempotency keys. It does not replace tested backups, server patching, network access control, or physical scanner/printing acceptance tests.
+
+## Branding in public releases
+
+Release 1.4.1 removes the previously bundled ministry logo and welcome artwork from the current source and new container image. Old default image references are cleared on upgrade and when restoring older backups. Private uploads in the host data folder remain available and are included in your own bank backups. The sidebar, welcome screen and printed cards work without an uploaded image.
+
+Earlier public Git commits, historical source snapshots and older GHCR versions may still contain the original artwork. Removing current files does not erase those earlier copies or third-party downloads. Historical cleanup requires a separate history rewrite and old-package cleanup.
