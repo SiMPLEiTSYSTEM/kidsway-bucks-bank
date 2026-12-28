@@ -1,5 +1,16 @@
 # Changes
 
+## 1.4.0
+
+- Add optional birthday, calculated age and a 14-day birthday list for active students.
+- Add structured grades, account status and inactive reasons, with searchable inactive / graduate records.
+- Pause earning and spending for inactive accounts while preserving cards, Bucks, corrections and history.
+- Add annual grade promotion with review, typed confirmation, stale-preview checks, once-per-year protection and a pre-promotion recovery backup.
+- Graduate fifth graders into inactive sixth-grade accounts and save their Bucks balance at graduation.
+- Add graduation recognition filters, graduation history and expanded Excel reports.
+- Upgrade existing databases automatically and support old/new backup restore.
+- Add configurable ministry timezone, keeping existing ports and named volumes.
+
 ## 1.3.0 — December 2, 2026
 
 - Remove the automatic export worker, Google Drive export configuration and export-folder UI.

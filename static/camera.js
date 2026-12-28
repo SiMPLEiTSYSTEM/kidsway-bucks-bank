@@ -6,7 +6,7 @@ function ensureKidswayDecoder() {
   decoderLoad = new Promise((resolve,reject)=>{
     const script=document.createElement('script');
     script.setAttribute('data-cfasync','false');
-    script.src='/scanner-decoder.js?v=1.3.0&retry='+Date.now();
+    script.src='/scanner-decoder.js?v=1.4.0&retry='+Date.now();
     const timeout=setTimeout(()=>finish(new Error('Scanner load timed out.')),8000);
     function finish(error) {
       clearTimeout(timeout);script.onload=null;script.onerror=null;script.remove();

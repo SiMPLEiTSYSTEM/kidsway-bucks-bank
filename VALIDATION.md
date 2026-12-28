@@ -1,5 +1,16 @@
 # Delivery validation
 
+## Release 1.4.0
+
+- 25 isolated Python tests pass, including birthday / age edge cases, inactive transaction blocking and reactivation, manual graduation, preserved graduation balances after corrections, promotion skipping and graduation, idempotent retry, stale / expired / modified previews, once-per-school-year protection, rollback on write failure, pre-promotion recovery, new backups and actual v1.3 database upgrade / restore.
+- HTTP tests exercise birthdays, active/inactive and grade filters, promotion preview/application, and graduation report filters.
+- JavaScript syntax checks pass for app.js, students.js and camera.js. All 10 existing camera/decoder tests pass.
+- Browser workflow and responsive visual verification for this release could not be completed: the browser connection stalled and local preview requests timed out. Prior-release browser checks below do not establish verification of the new screens.
+- Container build, runtime smoke test and AMD64/ARM64 publication are checked by the repository workflow on push. See that commit’s Actions result for the actual outcome.
+- No real student records or deployed bank data were changed during development.
+
+## Prior release checks
+
 Validated on Windows with Python 3.14 and Node syntax checking. The Docker image targets Python 3.13; no third-party Python runtime dependencies are used.
 
 Passed:

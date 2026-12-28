@@ -24,5 +24,9 @@ with urllib.request.urlopen(base+'/scanner-decoder.js?v='+APP_VERSION,timeout=10
     assert 'javascript' in response.headers['Content-Type']
     assert hashlib.sha256(response.read()).hexdigest()==SCANNER_SHA256
 with urllib.request.urlopen(base+'/',timeout=10) as response:
-    assert b'/scanner-decoder.js?v=' in response.read()
+    page=response.read()
+    assert b'/scanner-decoder.js?v=' in page and b'/students.js?v=' in page
+with urllib.request.urlopen(base+'/students.js?v='+APP_VERSION,timeout=10) as response:
+    assert 'javascript' in response.headers['Content-Type']
+    assert b'async function students()' in response.read()
 print('Image health, version, scanner JavaScript and checksum verified.')

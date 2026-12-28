@@ -17,7 +17,8 @@ import threading
 import time
 import zipfile
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -31,7 +32,19 @@ if os.environ.get('BANK_PASSWORD_FILE'):
     PASSWORD = Path(os.environ['BANK_PASSWORD_FILE']).read_text().strip()
 LOCK = threading.RLock()
 FAILURES = {}
-APP_VERSION = '1.3.0'
+APP_VERSION = '1.4.0'
+BANK_TIMEZONE = os.environ.get('BANK_TIMEZONE','America/New_York')
+GRADES = ['preschool','pre-k','K','1','2','3','4','5','6']
+KID_ADDITIONS = {
+    'birth_date': "TEXT NOT NULL DEFAULT ''",
+    'grade': "TEXT NOT NULL DEFAULT '' CHECK(grade IN ('','preschool','pre-k','K','1','2','3','4','5','6'))",
+    'status': "TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','inactive','graduated'))",
+    'inactive_reason': "TEXT NOT NULL DEFAULT ''",
+    'graduated_at': "TEXT NOT NULL DEFAULT ''",
+    'graduation_balance': 'INTEGER CHECK(graduation_balance>=0)',
+    'last_promotion_cycle': "TEXT NOT NULL DEFAULT ''"
+}
+STUDENT_TABLES = ('promotion_runs','graduations')
 STATE_EPOCH = secrets.token_hex(16)
 RESTORE_KEY = secrets.token_bytes(32)
 MAX_BACKUP = 20_000_000
@@ -39,7 +52,7 @@ SCANNER_SHA256 = 'b5ad3df920738ca7adcb74508d7e6b6a5b9024993fb9a0c702da1ad8964eca
 
 
 def validate_assets():
-    for name in ('index.html','app.js','camera.js','style.css','scanner-decoder.js'):
+    for name in ('index.html','app.js','students.js','camera.js','style.css','scanner-decoder.js'):
         if not (ROOT/'static'/name).is_file():
             raise RuntimeError(f'Incomplete application: static/{name} is missing. Deploy the complete project and rebuild the image.')
     if hashlib.sha256((ROOT/'static'/'scanner-decoder.js').read_bytes()).hexdigest() != SCANNER_SHA256:
@@ -48,6 +61,103 @@ def validate_assets():
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+def ministry_today():
+    try:
+        return datetime.now(ZoneInfo(BANK_TIMEZONE)).date()
+    except ZoneInfoNotFoundError:
+        return datetime.now().astimezone().date()
+
+
+def birthday_value(value):
+    if value=='':return ''
+    try:
+        parsed=date.fromisoformat(value)
+        if parsed.isoformat()!=value or parsed.year<1900 or parsed>ministry_today():raise ValueError()
+    except (ValueError,TypeError):
+        raise Problem('Enter a birthday from 1900 through today, or leave it blank.')
+    return value
+
+
+def birthday_info(value,today=None):
+    if not value:return {'age':None,'birthday_in_days':None,'birthday_turning':None}
+    today=today or ministry_today()
+    born=date.fromisoformat(value)
+    def anniversary(year):
+        try:return born.replace(year=year)
+        except ValueError:return date(year,2,28)
+    this_year=anniversary(today.year)
+    age=today.year-born.year-(today<this_year)
+    next_birthday=this_year if this_year>=today else anniversary(today.year+1)
+    return {'age':age,'birthday_in_days':(next_birthday-today).days,'birthday_turning':next_birthday.year-born.year}
+
+
+def student_fields(p,existing=None):
+    existing=existing or {}
+    birthday=birthday_value(p.get('birth_date',existing.get('birth_date','')))
+    grade=p.get('grade',existing.get('grade',''))
+    status=p.get('status',existing.get('status','active'))
+    if grade not in ['']+GRADES:raise Problem('Choose a valid grade.')
+    if status not in ('active','inactive','graduated'):raise Problem('Choose a valid account status.')
+    if status=='graduated':grade='6'
+    if grade=='6' and status=='active':raise Problem('Students beyond 5th grade must be graduated or inactive. Choose a lower grade to reactivate this account.')
+    reason=text_field({'inactive_reason':p.get('inactive_reason',existing.get('inactive_reason',''))},'inactive_reason',200,False)
+    if status=='inactive' and not reason:raise Problem('Add a reason for making this account inactive.')
+    return birthday,grade,status,reason if status=='inactive' else ''
+
+
+def record_graduation(db,kid_id,operator,cycle=''):
+    kid=db.execute('SELECT balance FROM kids WHERE id=?',(kid_id,)).fetchone()
+    stamp=now()
+    db.execute('UPDATE kids SET graduated_at=?,graduation_balance=? WHERE id=?',(stamp,kid['balance'],kid_id))
+    db.execute('INSERT INTO graduations VALUES(?,?,?,?,?,?)',(secrets.token_hex(16),kid_id,cycle,stamp,kid['balance'],operator))
+
+
+def school_cycle(value):
+    if not isinstance(value,str) or not re.fullmatch(r'20\d{2}-20\d{2}',value) or int(value[5:])!=int(value[:4])+1:
+        raise Problem('Enter the destination school year as YYYY-YYYY, such as 2027-2028.')
+    return value
+
+
+def promotion_plan(db,cycle):
+    cycle=school_cycle(cycle)
+    if db.execute('SELECT 1 FROM promotion_runs WHERE cycle=?',(cycle,)).fetchone():
+        raise Problem('This school year has already been promoted. Each school year can be applied only once.',409)
+    latest=db.execute('SELECT max(cycle) FROM promotion_runs').fetchone()[0]
+    if latest and cycle<latest:raise Problem('Choose a school year after the last promotion.',409)
+    moves,missing=[],[]
+    for row in db.execute("SELECT id,name,grade,balance FROM kids WHERE status='active' ORDER BY name COLLATE NOCASE"):
+        k=dict(row)
+        if not k['grade']:
+            missing.append(k);continue
+        if k['grade']=='6':raise Problem('An active account has a grade beyond KidsWay. Correct its status before promoting.')
+        moves.append({**k,'next_grade':GRADES[GRADES.index(k['grade'])+1],'graduates':k['grade']=='5'})
+    return {'cycle':cycle,'moves':moves,'missing':missing,'promoted':len(moves),'graduated':sum(m['graduates'] for m in moves),'inactive_skipped':db.execute("SELECT count(*) FROM kids WHERE status!='active'").fetchone()[0]}
+
+
+def preview_promotion(cycle):
+    with LOCK,connect() as db:
+        plan=promotion_plan(db,cycle)
+        if not plan['moves']:raise Problem('There are no active students with a grade to promote.')
+        payload=json.dumps({'purpose':'promotion','cycle':cycle,'revision':revision(db),'epoch':STATE_EPOCH,'expires':time.time()+900},sort_keys=True).encode()
+        plan['token']=base64.urlsafe_b64encode(payload).decode()+'.'+hmac.new(RESTORE_KEY,payload,hashlib.sha256).hexdigest()
+        return plan
+
+
+def verify_promotion(db,p):
+    cycle=school_cycle(p.get('cycle'))
+    if p.get('confirmation')!=cycle:raise Problem('Type the destination school year to confirm promotion.')
+    try:
+        encoded,signature=p['token'].split('.')
+        payload=base64.urlsafe_b64decode(encoded)
+        if not hmac.compare_digest(signature,hmac.new(RESTORE_KEY,payload,hashlib.sha256).hexdigest()):raise ValueError()
+        receipt=json.loads(payload)
+        if receipt.get('purpose')!='promotion' or receipt['cycle']!=cycle or receipt['epoch']!=STATE_EPOCH or receipt['expires']<time.time():raise ValueError()
+    except Exception:
+        raise Problem('The promotion preview expired or changed. Preview it again.',409)
+    if receipt['revision']!=revision(db):raise Problem('The bank changed after the preview. Review a fresh promotion preview before continuing.',409)
+    return promotion_plan(db,cycle)
 
 
 def synchronized(fn):
@@ -115,7 +225,13 @@ def init():
         CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, response TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,expires REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS promotion_runs(cycle TEXT PRIMARY KEY,created TEXT NOT NULL,operator TEXT NOT NULL,details TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS graduations(id TEXT PRIMARY KEY,kid_id TEXT NOT NULL REFERENCES kids(id),cycle TEXT NOT NULL,graduated_at TEXT NOT NULL,balance INTEGER NOT NULL CHECK(balance>=0),operator TEXT NOT NULL);
         ''')
+        db.execute('BEGIN IMMEDIATE')
+        columns={row['name'] for row in db.execute('PRAGMA table_info(kids)')}
+        for name,definition in KID_ADDITIONS.items():
+            if name not in columns:db.execute('ALTER TABLE kids ADD COLUMN '+name+' '+definition)
         if not db.execute("SELECT 1 FROM settings WHERE key='initialized'").fetchone():
             add_cards(db, 500)
             db.execute("INSERT INTO settings VALUES('initialized','yes')")
@@ -149,8 +265,24 @@ def account(db, kid_id):
     if not row:
         raise Problem('Account not found.', 404)
     result = dict(row)
+    result.update(birthday_info(result['birth_date']))
+    result['is_active']=result['status']=='active'
     result['history'] = [dict(r) for r in db.execute('SELECT l.*, EXISTS(SELECT 1 FROM ledger r WHERE r.reversal_of=l.id) AS reversed FROM ledger l WHERE kid_id=? ORDER BY rowid DESC LIMIT 50', (kid_id,))]
     return result
+
+
+def student_overview(db):
+    birthdays=[]
+    for row in db.execute("SELECT id,name,birth_date,grade FROM kids WHERE status='active' AND birth_date!=''"):
+        kid=dict(row);kid.update(birthday_info(kid['birth_date']))
+        if kid['birthday_in_days']<=14:birthdays.append(kid)
+    today=ministry_today()
+    year=today.year+(today.month>=8)
+    return {'birthdays':sorted(birthdays,key=lambda k:(k['birthday_in_days'],k['name'].lower())),
+            'suggested_cycle':f'{year}-{year+1}',
+            'history':[dict(r) for r in db.execute('SELECT cycle,created,operator FROM promotion_runs ORDER BY cycle DESC')],
+            'cycles':[r[0] for r in db.execute("SELECT DISTINCT cycle FROM graduations WHERE cycle!='' ORDER BY cycle DESC")],
+            'promotion_recovery_available':(DATA/'recovery'/'promotion.zip').is_file()}
 
 
 def require_version(db, p):
@@ -194,15 +326,19 @@ def mutate(route, p, key):
             name = text_field(p, 'name', 100)
             group = text_field(p, 'group_name', 80, False)
             opening = integer(p, 'opening', 0, 100_000)
+            birthday,grade,status,inactive_reason=student_fields(p)
             kid_id = secrets.token_hex(16)
             db.execute('INSERT INTO kids(id,name,group_name,created) VALUES(?,?,?,?)', (kid_id, name, group, now()))
             db.execute("UPDATE cards SET kid_id=?,status='active' WHERE code=?", (kid_id, code))
             if opening:
                 entry(db, kid_id, opening, 'Opening balance', operator)
+            db.execute('UPDATE kids SET birth_date=?,grade=?,status=?,inactive_reason=? WHERE id=?',(birthday,grade,status,inactive_reason,kid_id))
+            if status=='graduated':record_graduation(db,kid_id,operator)
             audit(db, 'enroll', kid_id, code, operator)
             result = account(db, kid_id)
         elif route == '/api/transaction':
             kid = require_version(db, p)
+            if not kid['is_active']:raise Problem('This account is inactive. Reactivate it before adding or spending Bucks.',409)
             delta = integer(p, 'delta', -100_000, 100_000)
             if delta == 0:
                 raise Problem('Enter at least 1 Buck.')
@@ -225,9 +361,23 @@ def mutate(route, p, key):
         elif route == '/api/edit':
             kid = require_version(db, p)
             name, group = text_field(p, 'name'), text_field(p, 'group_name', 80, False)
-            audit(db, 'edit', kid['id'], json.dumps({'before':[kid['name'],kid['group_name']], 'after':[name,group]}), operator)
-            db.execute('UPDATE kids SET name=?,group_name=?,version=version+1 WHERE id=?', (name, group, kid['id']))
+            birthday,grade,status,inactive_reason=student_fields(p,kid)
+            audit(db, 'edit', kid['id'], json.dumps({'before':{field:kid[field] for field in ('name','group_name','birth_date','grade','status','inactive_reason')}, 'after':{'name':name,'group_name':group,'birth_date':birthday,'grade':grade,'status':status,'inactive_reason':inactive_reason}}), operator)
+            db.execute('UPDATE kids SET name=?,group_name=?,birth_date=?,grade=?,status=?,inactive_reason=?,version=version+1 WHERE id=?', (name,group,birthday,grade,status,inactive_reason,kid['id']))
+            if status=='graduated' and kid['status']!='graduated':record_graduation(db,kid['id'],operator)
             result = account(db, kid['id'])
+        elif route == '/api/promotions/apply':
+            plan=verify_promotion(db,p)
+            recovery=DATA/'recovery';recovery.mkdir(exist_ok=True)
+            temp=recovery/'promotion.tmp'
+            temp.write_bytes(backup_bytes());temp.replace(recovery/'promotion.zip')
+            for movement in plan['moves']:
+                status='graduated' if movement['graduates'] else 'active'
+                db.execute('UPDATE kids SET grade=?,status=?,inactive_reason=\'\',last_promotion_cycle=?,version=version+1 WHERE id=?',(movement['next_grade'],status,plan['cycle'],movement['id']))
+                if movement['graduates']:record_graduation(db,movement['id'],operator,plan['cycle'])
+                audit(db,'promote',movement['id'],json.dumps({'cycle':plan['cycle'],'from':movement['grade'],'to':movement['next_grade'],'graduated':movement['graduates']}),operator)
+            db.execute('INSERT INTO promotion_runs VALUES(?,?,?,?)',(plan['cycle'],now(),operator,json.dumps(plan)))
+            result=plan
         elif route == '/api/reverse':
             kid = require_version(db, p)
             tx = db.execute('SELECT * FROM ledger WHERE id=? AND kid_id=?', (text_field(p, 'transaction_id'), kid['id'])).fetchone()
@@ -269,10 +419,12 @@ def mutate(route, p, key):
 def workbook(db):
     """Small, dependency-free OpenXML report writer. All user text is literal."""
     sheets = [
-        ('Accounts', ['Account ID','Child name','Group / distinguishing note','Balance','Active card','Updated version'], [list(r) for r in db.execute("SELECT k.id,name,group_name,balance,coalesce(c.code,''),version FROM kids k LEFT JOIN cards c ON c.kid_id=k.id AND c.status='active' ORDER BY name")]),
+        ('Accounts', ['Account ID','Child name','Group / distinguishing note','Balance','Active card','Updated version','Birthday','Age today','Grade','Account status','Inactive reason','Last graduation UTC','Bucks at last graduation','Last promotion year'], [list(r[:7])+[birthday_info(r[6])['age']]+list(r[7:]) for r in db.execute("SELECT k.id,name,group_name,balance,coalesce(c.code,''),version,birth_date,grade,k.status,inactive_reason,graduated_at,graduation_balance,last_promotion_cycle FROM kids k LEFT JOIN cards c ON c.kid_id=k.id AND c.status='active' ORDER BY name")]),
         ('Cards', ['Card number','Status','Account ID','Batch','Created UTC'], [list(r) for r in db.execute('SELECT code,status,coalesce(kid_id,\'\'),batch,created FROM cards ORDER BY rowid')]),
         ('Transactions', ['Transaction ID','Account ID','Child name','Change','Balance after','Reason','Volunteer','UTC time','Reverses transaction'], [list(r) for r in db.execute("SELECT l.id,kid_id,k.name,delta,balance_after,reason,operator,l.created,coalesce(reversal_of,'') FROM ledger l JOIN kids k ON k.id=l.kid_id ORDER BY l.rowid")]),
         ('Audit', ['Event','Action','Account ID','Detail','Volunteer','UTC time'], [list(r) for r in db.execute('SELECT * FROM audit ORDER BY id')]),
+        ('Graduations', ['Account ID','Child name','School year (blank = manual)','Graduated UTC','Bucks at graduation','Current Bucks','Current status','Volunteer'], [list(r) for r in db.execute('SELECT g.kid_id,k.name,g.cycle,g.graduated_at,g.balance,k.balance,k.status,g.operator FROM graduations g JOIN kids k ON k.id=g.kid_id ORDER BY g.balance DESC,g.graduated_at DESC')]),
+        ('Promotion history', ['School year','Promoted UTC','Volunteer','Details'], [list(r) for r in db.execute('SELECT * FROM promotion_runs ORDER BY cycle DESC')]),
         ('Read me', ['KidsWay Bucks Bank report'], [['Snapshot generated (UTC)',now()],['Edit accounts and balances in the Bank web app. Spreadsheet edits do not sync back.'],['Cards use Code 39 numeric barcodes; print from the Cards screen.'],['Back up bank.sqlite3 AND the branding folder. This report is not a full restore backup.']])
     ]
     out = io.BytesIO()
@@ -319,7 +471,7 @@ def backup_bytes():
             for name in sorted(brand_names):
                 p=DATA/'branding'/name
                 z.write(p,'branding/'+p.name)
-            z.writestr('manifest.json',json.dumps({'format':'kidsway-bank','schema_version':1,'app_version':APP_VERSION,'created':now()}))
+            z.writestr('manifest.json',json.dumps({'format':'kidsway-bank','schema_version':2,'app_version':APP_VERSION,'created':now()}))
             z.writestr('RESTORE.txt','Open Manage bank, select this ZIP under Export & restore, review the preview and confirm. This replaces the current bank. See README.md.\n')
         temp.unlink(missing_ok=True)
         return out.getvalue()
@@ -359,7 +511,7 @@ def validated_backup(raw):
                         (stage/'input.sqlite3').write_bytes(archive.read(item))
                     elif name=='manifest.json' and item.file_size<=10000:
                         manifest=json.loads(archive.read(item))
-                        if manifest.get('format')!='kidsway-bank' or manifest.get('schema_version')!=1:
+                        if manifest.get('format')!='kidsway-bank' or manifest.get('schema_version') not in (1,2):
                             raise Problem('This backup uses an unsupported format. Restore it with a compatible bank version.')
                     elif name=='RESTORE.txt' and item.file_size<=10000:
                         pass
@@ -378,13 +530,20 @@ def validated_backup(raw):
             with sqlite3.connect((stage/'input.sqlite3').as_uri()+'?mode=ro&immutable=1',uri=True,factory=ClosingConnection) as source, sqlite3.connect(stage/'validated.sqlite3',factory=ClosingConnection) as target:
                 source.execute('PRAGMA trusted_schema=OFF')
                 objects = source.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
-                if {r[1] for r in objects if r[0]=='table'}!=set(expected) or any(r[0] not in ('table','index') or 'VIRTUAL TABLE' in (r[2] or '').upper() for r in objects):
+                tables={r[1] for r in objects if r[0]=='table'}
+                if not set(expected)-set(STUDENT_TABLES)<=tables or not tables<=set(expected) or any(r[0] not in ('table','index') or 'VIRTUAL TABLE' in (r[2] or '').upper() for r in objects):
                     raise Problem('This file is not a compatible bank database.')
                 if source.execute('PRAGMA integrity_check').fetchone()[0]!='ok':
                     raise Problem('The backup database is damaged.')
-                for table,columns in expected.items():
+                source_columns={}
+                for table in tables:
+                    columns=expected[table]
                     actual=list(source.execute('PRAGMA table_info('+table+')'))
-                    if [(r[1],r[2]) for r in actual]!=[(r[1],r[2]) for r in columns]:
+                    source_columns[table]=actual
+                    valid=[(r[1],r[2]) for r in columns]
+                    provided=[(r[1],r[2]) for r in actual]
+                    # v1.3 backups have the original six kid columns, with no student fields.
+                    if provided!=valid and not (table=='kids' and provided==valid[:6]):
                         raise Problem('This backup has an incompatible database structure.')
                 target.execute('PRAGMA foreign_keys=ON')
                 for row in definitions:
@@ -393,15 +552,21 @@ def validated_backup(raw):
                     if row['type']=='index':target.execute(row['sql'])
                 target.execute('BEGIN')
                 target.execute('PRAGMA defer_foreign_keys=ON')
-                for table in ('kids','cards','ledger','audit','settings'):
+                for table in ('kids','cards','ledger','audit','settings')+STUDENT_TABLES:
+                    if table not in tables:continue
                     count=source.execute('SELECT count(*) FROM '+table).fetchone()[0]
                     if count>250000:raise Problem('This backup has too many records.')
                     for row in source.execute('SELECT * FROM '+table+' ORDER BY rowid'):
-                        if any(v is not None and ((c[2]=='TEXT' and not isinstance(v,str)) or (c[2]=='INTEGER' and type(v) is not int)) for c,v in zip(expected[table],row)):
+                        if any(v is not None and ((c[2]=='TEXT' and not isinstance(v,str)) or (c[2]=='INTEGER' and type(v) is not int)) for c,v in zip(source_columns[table],row)):
                             raise Problem('This backup contains invalid record types.')
-                        target.execute('INSERT INTO '+table+' VALUES('+','.join('?' for _ in row)+')',row)
+                        names=','.join('"'+c[1]+'"' for c in source_columns[table])
+                        target.execute('INSERT INTO '+table+'('+names+') VALUES('+','.join('?' for _ in row)+')',row)
                 target.commit()
                 if target.execute('PRAGMA foreign_key_check').fetchone():raise Problem('This backup has broken account references.')
+                for birthday,grade,status,reason,stamp,balance in target.execute('SELECT birth_date,grade,status,inactive_reason,graduated_at,graduation_balance FROM kids'):
+                    student_fields({'birth_date':birthday,'grade':grade,'status':status,'inactive_reason':reason})
+                    if status=='graduated' and (grade!='6' or not stamp or balance is None):raise Problem('The backup has an incomplete graduation record.')
+                for cycle, in target.execute('SELECT cycle FROM promotion_runs'):school_cycle(cycle)
                 balances={r[0]:0 for r in target.execute('SELECT id FROM kids')}
                 for kid,delta,after in target.execute('SELECT kid_id,delta,balance_after FROM ledger ORDER BY rowid'):
                     balances[kid]+=delta
@@ -464,8 +629,8 @@ def apply_restore(raw,token,confirmation,operator):
                 file.write_bytes(image);written.append(file)
             with sqlite3.connect(path,factory=ClosingConnection) as source, write() as db:
                 db.execute('PRAGMA defer_foreign_keys=ON')
-                for table in ('requests','sessions','ledger','cards','audit','kids','settings'):db.execute('DELETE FROM '+table)
-                for table in ('kids','cards','ledger','audit','settings'):
+                for table in ('requests','sessions','graduations','promotion_runs','ledger','cards','audit','kids','settings'):db.execute('DELETE FROM '+table)
+                for table in ('kids','cards','ledger','audit','settings')+STUDENT_TABLES:
                     for row in source.execute('SELECT * FROM '+table+' ORDER BY rowid'):
                         db.execute('INSERT INTO '+table+' VALUES('+','.join('?' for _ in row)+')',row)
                 for kind in ('logo','splash'):
@@ -556,7 +721,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({'ok':ready,'scanner_ready':ready,'version':APP_VERSION},status=200 if ready else 503)
         if path == '/api/session':
             return self.send({'authenticated':self.authorized(),'password_enabled':bool(PASSWORD)})
-        public = {'/':'index.html','/app.js':'app.js','/camera.js':'camera.js','/style.css':'style.css','/scanner-decoder.js':'scanner-decoder.js','/vendor/zxing-browser-0.1.5.min.js':'scanner-decoder.js'}
+        public = {'/':'index.html','/app.js':'app.js','/students.js':'students.js','/camera.js':'camera.js','/style.css':'style.css','/scanner-decoder.js':'scanner-decoder.js','/vendor/zxing-browser-0.1.5.min.js':'scanner-decoder.js'}
         if path in public:
             ct = 'text/html; charset=utf-8' if path=='/' else 'text/css; charset=utf-8' if path=='/style.css' else 'text/javascript; charset=utf-8'
             return self.send((ROOT/'static'/public[path]).read_bytes(),content_type=ct)
@@ -578,7 +743,16 @@ class Handler(BaseHTTPRequestHandler):
                 stats = dict(db.execute('SELECT count(*) kids,coalesce(sum(balance),0) bucks FROM kids').fetchone())
                 stats['available'] = db.execute("SELECT count(*) FROM cards WHERE status='available'").fetchone()[0]
                 stats['transactions'] = db.execute('SELECT count(*) FROM ledger').fetchone()[0]
-                return self.send({'settings':settings,'stats':stats,'epoch':STATE_EPOCH,'recovery_available':(DATA/'recovery'/'latest.zip').is_file()})
+                stats['active'] = db.execute("SELECT count(*) FROM kids WHERE status='active'").fetchone()[0]
+                return self.send({'settings':settings,'stats':stats,'epoch':STATE_EPOCH,'today':ministry_today().isoformat(),'recovery_available':(DATA/'recovery'/'latest.zip').is_file()})
+            if path == '/api/students':return self.send(student_overview(db))
+            if path == '/api/graduations':
+                cycle=q.get('cycle',[''])[0]
+                try:minimum=int(q.get('minimum',['0'])[0])
+                except ValueError:raise Problem('Minimum Bucks must be a whole number.')
+                if not 0<=minimum<=10_000_000:raise Problem('Minimum Bucks must be from 0 to 10,000,000.')
+                rows=db.execute('SELECT g.*,k.name,k.balance AS current_balance,k.status AS current_status FROM graduations g JOIN kids k ON k.id=g.kid_id WHERE g.balance>=? ORDER BY g.balance DESC,g.graduated_at DESC',(minimum,))
+                return self.send([dict(r) for r in rows if not cycle or r['cycle']==cycle or (cycle=='manual' and not r['cycle'])])
             if path == '/api/lookup':
                 code = q.get('code',[''])[0].strip()
                 row = db.execute('SELECT * FROM cards WHERE code=?',(code,)).fetchone()
@@ -589,8 +763,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({'card':dict(row),'account':account(db,row['kid_id']) if row['status']=='active' else None})
             if path == '/api/accounts':
                 query = q.get('q',[''])[0][:100].lower()
+                status=q.get('status',['all'])[0]
+                grade=q.get('grade',['all'])[0]
+                if status not in ('all','active','inactive','graduated') or grade not in ['all','']+GRADES:raise Problem('Choose a valid account filter.')
                 rows = db.execute("SELECT k.*, c.code FROM kids k LEFT JOIN cards c ON c.kid_id=k.id AND c.status='active' ORDER BY name COLLATE NOCASE")
-                return self.send([dict(r) for r in rows if query in r['name'].lower() or query in r['group_name'].lower() or query in (r['code'] or '')])
+                return self.send([{**dict(r),**birthday_info(r['birth_date'])} for r in rows if (status=='all' or (status=='inactive' and r['status']!='active') or r['status']==status) and (grade=='all' or r['grade']==grade) and (query in r['name'].lower() or query in r['group_name'].lower() or query in (r['code'] or ''))])
             if path == '/api/account':
                 return self.send(account(db,q.get('id',[''])[0]))
             if path == '/api/cards':
@@ -603,10 +780,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/backup.zip':
             filename=datetime.now(timezone.utc).strftime('KidsWay-backup-%Y%m%d-%H%M%S.zip')
             return self.send(backup_bytes(),content_type='application/zip',extra={'Content-Disposition':f'attachment; filename="{filename}"'})
-        if path == '/api/recovery.zip':
-            recovery=DATA/'recovery'/'latest.zip'
+        if path in ('/api/recovery.zip','/api/promotion-recovery.zip'):
+            promotion=path=='/api/promotion-recovery.zip'
+            recovery=DATA/'recovery'/('promotion.zip' if promotion else 'latest.zip')
             if not recovery.is_file():raise Problem('There is no pre-restore recovery copy yet.',404)
-            return self.send(recovery.read_bytes(),content_type='application/zip',extra={'Content-Disposition':'attachment; filename="KidsWay-before-restore.zip"'})
+            return self.send(recovery.read_bytes(),content_type='application/zip',extra={'Content-Disposition':f'attachment; filename="KidsWay-before-{"promotion" if promotion else "restore"}.zip"'})
         if path.startswith('/barcode/'):
             return self.send(barcode(path.rsplit('/',1)[-1]),content_type='image/svg+xml')
         raise Problem('Not found.',404)
@@ -672,6 +850,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == '/api/restore/preview':
             text_field(p,'operator',60)
             return self.send(preview_restore(uploaded_backup(p)))
+        if route == '/api/promotions/preview':
+            text_field(p,'operator',60)
+            return self.send(preview_promotion(school_cycle(p.get('cycle'))))
         if route == '/api/restore/apply':
             return self.send(apply_restore(uploaded_backup(p),text_field(p,'token',2000),text_field(p,'confirmation',20),text_field(p,'operator',60)))
         result = mutate(route,p,self.headers.get('Idempotency-Key',''))

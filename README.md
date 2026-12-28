@@ -1,8 +1,8 @@
 # KidsWay Bucks Bank
 
-Current release: **1.3.0**. See `CHANGELOG.md` for changes.
+Current release: **1.4.0**. See `CHANGELOG.md` for changes.
 
-A self-hosted rewards bank for volunteers. Scan a laminated Bucks Card, add or spend whole-number Bucks, and finish for the next child. Runs with Python's standard library; no package install, external font, CDN, or internet connection is required for banking.
+A self-hosted rewards bank for volunteers. Scan a laminated KidsWay Card, add or spend whole-number Bucks, and finish for the next child. Runs with Python's standard library; no package install, external font, CDN, or internet connection is required for banking.
 
 ## The bank and its records
 
@@ -52,7 +52,7 @@ For your existing reverse proxy, forward the HTTPS hostname to the bank's HTTP p
 
 **Cloudflare Tunnel:** HTTPS from the phone to Cloudflare and HTTP from the tunnel to the local container is a supported arrangement. The browser sees the public HTTPS address. Preserve the original Host header and allow the app's own JavaScript assets through the same hostname. The script tags opt out of Rocket Loader so Cloudflare does not reorder the scanner dependency. Asset URLs carry a release version, and a failed initial decoder download is retried when you choose the camera. No Cloudflare account setting changes are required by this code.
 
-If the scanner says **“The barcode scanner could not load”**, check `https://YOUR-HOST/scanner-decoder.js?v=1.3.0`: it must return JavaScript, not a JSON error, HTML login/challenge page or 404. The public `/health` endpoint should report `version: "1.3.0"` and `scanner_ready: true`. Deploy the entire project and rebuild; copying only `app.js` or `camera.js` is insufficient. Startup now refuses an incomplete or mismatched scanner package. If you have custom Cloudflare cache rules overriding the app's `Cache-Control: no-store`, clear the cached app assets after rebuilding. This does not require disabling HTTPS or broadening the Content Security Policy.
+If the scanner says **“The barcode scanner could not load”**, check `https://YOUR-HOST/scanner-decoder.js?v=1.4.0`: it must return JavaScript, not a JSON error, HTML login/challenge page or 404. The public `/health` endpoint should report `version: "1.4.0"` and `scanner_ready: true`. Deploy the entire project and rebuild; copying only `app.js` or `camera.js` is insufficient. Startup now refuses an incomplete or mismatched scanner package. If you have custom Cloudflare cache rules overriding the app's `Cache-Control: no-store`, clear the cached app assets after rebuilding. This does not require disabling HTTPS or broadening the Content Security Policy.
 
 Try the normal browser directly (Safari on iOS/iPadOS or Chrome on Android). If permission was denied, allow the bank's camera permission in browser/site settings and choose **Try camera again**. Use good light, avoid laminate glare, and try a different rear lens if the barcode will not focus. Actual mobile hardware scanning still needs a test on your devices.
 
@@ -60,7 +60,31 @@ Printed cards now say **KIDSWAY CARD**. The card size and barcode numbers are un
 
 ## Updating an existing installation
 
-Download a restore backup first. Replace the application source files with the updated package, keeping your existing `.env`, secrets, deployment overrides and data volume. Rebuild in the same Compose project directory with `docker compose up -d --build` (include your usual `-f` overrides). Keep the same Compose project name so it uses the existing volume. Do not delete the volume or reinitialize cards; this update requires no database migration. Reload the browser after the rebuild so it gets the new scripts.
+Download a restore backup first. Replace the application source files with the updated package, keeping your existing `.env`, secrets, deployment overrides and data volume. Rebuild in the same Compose project directory with `docker compose up -d --build` (include your usual `-f` overrides). Keep the same Compose project name so it uses the existing volume. Do not delete the volume or reinitialize cards; the app adds the birthday, grade and status fields automatically at startup. Existing accounts stay active with birthday and grade blank; no values are guessed from group notes. Reload the browser after the rebuild so it gets the new scripts.
+
+## Birthdays, grades and inactive accounts
+
+Use **Edit student details** in an account to set an optional full birthday, school grade, or account status. Registration also includes birthday and grade fields. Ages appear on accounts and in the account list. Birthdays are kept off printed cards. Only collect birthdays if your ministry needs them; backups and Excel reports include them and should stay with authorized volunteers.
+
+**Grades & birthdays** lists active students whose birthdays are today or in the next 14 days. Birthday Bucks are added manually at the Bank desk. Reminders use `BANK_TIMEZONE` (default `America/New_York`); set it to your ministry’s IANA timezone in `.env` and recreate the container if needed. February 29 birthdays are observed on February 28 in non-leap years.
+
+Grades are separate from the free-form group note: Preschool, Pre-K, Kindergarten and grades 1–5. Choose **Inactive** with a reason when a child leaves or moves away. Their card, balance and history remain; normal earning/spending is blocked until reactivation. Transaction corrections remain available. Accounts defaults to active students, with filters for all accounts, inactive students, graduates, and grade. Scanning an inactive card opens its saved account and explains its status.
+
+### Annual grade promotion
+
+1. Set current grades on active accounts first. Unknown grades and inactive accounts are skipped.
+2. In **Grades & birthdays**, enter the **destination school year**, such as `2027-2028`, and choose **Preview grade promotion**. Review every student’s current and next grade, skipped students, balances and graduate count.
+3. Type the same school year and confirm. Students advance one step: Preschool → Pre-K → Kindergarten → 1 → 2 → 3 → 4 → 5 → Graduated. Fifth graders move to 6th and become inactive graduates immediately. Existing cards still open the same accounts.
+
+Each school year can be applied once. Earlier years cannot follow a later promotion. The suggested year is the upcoming school year (August start); check it for your ministry’s calendar. A preview expires after 15 minutes, a server restart, a restore, or any change to the bank. Refresh the preview if another volunteer makes a change. Promotion updates all selected accounts in one database transaction and records the volunteer and school year.
+
+A pre-promotion backup is saved before changing any grades. Its download appears on Grades & birthdays after promotion; save it off-server if needed. Only the most recent copy is retained. To undo promotion, restore that ZIP in Manage bank. **Restoring also rolls back all transactions and other changes made after the backup**, so pause other stations first.
+
+### Recognizing graduates
+
+The **KidsWay graduates** report filters by graduation year and a minimum Bucks balance **at graduation**, sorted with the highest balances first. That balance is saved at the moment they graduate; later corrections do not rewrite it. Current balance is shown separately. Manual graduation through Edit student details also records a milestone and sets grade 6 / inactive. If you reactivate a graduate, choose an eligible grade first; their previous graduation remains in history. Graduating again creates another milestone.
+
+The Excel download includes birthday, age, grade, status and inactivity reason on Accounts, plus Graduations and Promotion history sheets. Full bank backups preserve all of these. Version 1.4 backups require version 1.4 or later to restore; compatible 1.3 backups restore with birthday and grade blank and active status.
 
 ## Export, restore and server moves
 
@@ -90,14 +114,14 @@ Run `node --test tests/test_camera.cjs` for camera lifecycle tests and a real de
 
 The project includes `.github/workflows/container.yml`. Once this source is pushed to a **private** GitHub repository, the workflow runs the Python and camera tests, builds a disposable container, and verifies that the actual container serves the packaged scanner JavaScript with the expected checksum. Only then does it publish to `ghcr.io/simpleitsystem/kidsway-bucks-bank` for `linux/amd64` and `linux/arm64`. The private repository is [SiMPLEiTSYSTEM/kidsway-bucks-bank](https://github.com/SiMPLEiTSYSTEM/kidsway-bucks-bank). Check its Actions run and package page for publication status.
 
-Pushes to `main` publish `:latest` and `:sha-COMMIT`. Version tags such as `v1.3.0` publish the matching version tag plus a commit tag. Pull requests run checks without publishing. The workflow also supports manual runs. Publishing is gated to private repositories and uses GitHub's temporary `GITHUB_TOKEN` with `packages: write`; no registry password is committed. Action dependencies are pinned to verified commit SHAs. New GHCR packages are private by default; keep the package private in GitHub Packages. [GitHub's container publishing guide](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images).
+Pushes to `main` publish `:latest` and `:sha-COMMIT`. Version tags such as `v1.4.0` publish the matching version tag plus a commit tag. Pull requests run checks without publishing. The workflow also supports manual runs. Publishing is gated to private repositories and uses GitHub's temporary `GITHUB_TOKEN` with `packages: write`; no registry password is committed. Action dependencies are pinned to verified commit SHAs. New GHCR packages are private by default; keep the package private in GitHub Packages. [GitHub's container publishing guide](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images).
 
 After the first successful publish:
 
 1. Sign Docker into `ghcr.io` using your GitHub username and a token permitted to read that private package (`read:packages` for a classic PAT). Use `docker login ghcr.io -u YOUR-USERNAME` interactively, or your secret manager with `--password-stdin`; do not paste tokens into command arguments or commit them. Organization SSO may require authorization for the token. [GitHub Container Registry authentication](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
 2. Set `BANK_IMAGE=ghcr.io/simpleitsystem/kidsway-bucks-bank:latest` in `.env` using the lowercase image name from the workflow. The source repo being private and the container package being private are separate settings; keep both private.
 3. In the **same Compose project directory/name** as your existing deployment, run `docker compose -f compose.ghcr.yaml pull` followed by `docker compose -f compose.ghcr.yaml up -d`. Add your existing secrets override to both commands when applicable. `compose.ghcr.yaml` replaces the base Compose file; it is not an override of `compose.yaml`.
-4. Keep the existing `bank-data` volume. No account/card migration is needed. Check `/health`, sign in through HTTPS, and test a card before the next service.
+4. Keep the existing `bank-data` volume. The student fields are added automatically; accounts and cards are retained. Check `/health`, sign in through HTTPS, and test a card before the next service.
 
 The image contains application source and supplied branding, not the live database, children, passwords or backups. `.gitignore` and `.dockerignore` exclude runtime records and secrets. The repository does not grant a public license for the ministry branding; third-party scanner license notices are included separately.
 

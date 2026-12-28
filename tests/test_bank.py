@@ -59,7 +59,7 @@ class BankTests(unittest.TestCase):
         try:
             b.ROOT=b.DATA/'incomplete'
             (b.ROOT/'static').mkdir(parents=True)
-            for name in ('index.html','app.js','camera.js','style.css'):
+            for name in ('index.html','app.js','students.js','camera.js','style.css'):
                 (b.ROOT/'static'/name).write_text('fixture')
             with self.assertRaisesRegex(RuntimeError,'scanner-decoder.js is missing'):
                 b.validate_assets()
